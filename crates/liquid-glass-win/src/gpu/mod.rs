@@ -5,6 +5,6 @@ pub mod desktop_capture;
 pub mod host_glass;
 pub mod shader_cache;
 
-pub use compositor::Scene;
+pub use compositor::{OffscreenRenderer, Scene};
 pub use desktop_capture::{DesktopCapture, ScreenRect};
 pub use host_glass::HostOptics;

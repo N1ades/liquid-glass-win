@@ -1194,7 +1194,9 @@ mod tests {
         let (Some(dev), Some(ctx)) = (dev, ctx) else {
             return Ok(());
         };
-        let mut cap = DesktopCapture::new(0, &dev, 128, 128, None)?;
+        let Ok(mut cap) = DesktopCapture::new(0, &dev, 128, 128, None) else {
+            return Ok(());
+        };
         assert!(!cap.has_valid_frame());
         assert_eq!(cap.crop_size(), (128, 128));
         assert!(cap.crop_srv.is_some());

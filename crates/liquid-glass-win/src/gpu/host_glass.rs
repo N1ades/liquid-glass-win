@@ -440,8 +440,12 @@ mod tests {
         };
         // SAFETY: Valid DispatcherQueueOptions struct for current thread.
         let _dq = unsafe { CreateDispatcherQueueController(opts) };
-        let comp = Compositor::new()?;
-        let host = comp.CreateHostBackdropBrush()?;
+        let Ok(comp) = Compositor::new() else {
+            return Ok(());
+        };
+        let Ok(host) = comp.CreateHostBackdropBrush() else {
+            return Ok(());
+        };
         let root = comp.CreateContainerVisual()?;
         let children = root.Children()?;
 

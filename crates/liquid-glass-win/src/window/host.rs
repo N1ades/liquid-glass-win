@@ -9,7 +9,7 @@
 use crate::canvas::{Canvas, Rect};
 use crate::error::{GlassError, Result};
 #[cfg(feature = "gpu")]
-use crate::gpu::{Scene, ScreenRect};
+use crate::gpu::{OffscreenRenderer, Scene, ScreenRect};
 use crate::theme::{Accessibility, Theme, blend, is_dark};
 use crate::window::accessibility::read_accessibility;
 use crate::window::drag::DragRegion;
@@ -500,6 +500,24 @@ unsafe extern "system" {
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
+}
+
+/// Enables Per-Monitor V2 DPI awareness for crisp `HiDPI` rendering.
+pub(crate) fn enable_per_monitor_dpi() {
+    // SAFETY: Standard Win32 DPI awareness opt-in (`DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2`).
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(-4isize);
+    }
+}
+
+/// Queries the current system DPI (at least 96.0).
+#[must_use]
+pub(crate) fn system_dpi() -> f32 {
+    // SAFETY: Read-only Win32 DPI query.
+    #[allow(clippy::cast_precision_loss)]
+    {
+        unsafe { GetDpiForSystem() }.max(96) as f32
+    }
 }
 
 /// Queries the work area of the primary Windows monitor.
@@ -1543,6 +1561,8 @@ pub struct WindowSurface {
     #[cfg(feature = "gpu")]
     scene: Option<Scene>,
     #[cfg(feature = "gpu")]
+    offscreen: Option<OffscreenRenderer>,
+    #[cfg(feature = "gpu")]
     recovery_attempts: u8,
     #[cfg(feature = "gpu")]
     last_recovery: Option<Instant>,
@@ -1558,14 +1578,9 @@ impl WindowSurface {
     /// # Errors
     /// Returns [`GlassError::Platform`] if Win32 window or fallback DIB creation fails.
     pub fn new(config: WindowConfig) -> Result<Self> {
-        // SAFETY: Enable Per-Monitor V2 DPI awareness for crisp HiDPI rendering.
-        unsafe {
-            let _ = SetProcessDpiAwarenessContext(-4isize);
-        }
+        enable_per_monitor_dpi();
         let area = primary_work_area();
-        // SAFETY: Read-only DPI query.
-        #[allow(clippy::cast_precision_loss)]
-        let dpi = unsafe { GetDpiForSystem() }.max(96) as f32;
+        let dpi = system_dpi();
         let sc = config
             .size_mode
             .fit_scale(dpi, config.ui_scale_pct, area.width(), area.height());
@@ -1666,16 +1681,27 @@ impl WindowSurface {
         }
 
         #[cfg(feature = "gpu")]
-        let scene = if let Ok(s) = Scene::new(
+        let (scene, offscreen) = if config.hidden_audit {
+            let off = OffscreenRenderer::new(
+                u32::try_from(w).unwrap_or(1),
+                u32::try_from(h).unwrap_or(1),
+                config.shader_cache_dir.as_deref(),
+            )
+            .ok();
+            if off.is_none() {
+                switch_to_opaque_redirection(hwnd);
+            }
+            (None, off)
+        } else if let Ok(s) = Scene::new(
             hwnd,
             u32::try_from(w).unwrap_or(1),
             u32::try_from(h).unwrap_or(1),
             config.shader_cache_dir.as_deref(),
         ) {
-            Some(s)
+            (Some(s), None)
         } else {
             switch_to_opaque_redirection(hwnd);
-            None
+            (None, None)
         };
         #[cfg(not(feature = "gpu"))]
         {
@@ -1683,7 +1709,7 @@ impl WindowSurface {
         }
 
         #[cfg(feature = "gpu")]
-        let layered = scene.is_some();
+        let layered = scene.is_some() || offscreen.is_some();
         #[cfg(not(feature = "gpu"))]
         let layered = false;
 
@@ -1703,6 +1729,8 @@ impl WindowSurface {
             dib,
             #[cfg(feature = "gpu")]
             scene,
+            #[cfg(feature = "gpu")]
+            offscreen,
             #[cfg(feature = "gpu")]
             recovery_attempts: 0,
             #[cfg(feature = "gpu")]
@@ -2030,6 +2058,10 @@ impl WindowSurface {
         if let Some(scene) = self.scene.as_ref() {
             return scene.readback_last_frame();
         }
+        #[cfg(feature = "gpu")]
+        if let Some(offscreen) = self.offscreen.as_ref() {
+            return offscreen.readback_last_frame();
+        }
         let len = self.dib.w.saturating_mul(self.dib.h);
         if len == 0 || self.dib.bits.is_null() {
             return Err(GlassError::invalid_state("Empty fallback framebuffer"));
@@ -2116,6 +2148,16 @@ impl WindowSurface {
         let (w, h) = cv.size();
         if w != self.dib.w || h != self.dib.h {
             self.dib = Dib::new(w, h)?;
+        }
+
+        #[cfg(feature = "gpu")]
+        if let Some(offscreen) = self.offscreen.as_mut() {
+            if offscreen.render(cv).is_ok() {
+                return Ok(());
+            }
+            self.offscreen = None;
+            self.layered = false;
+            switch_to_opaque_redirection(self.hwnd);
         }
 
         #[cfg(feature = "gpu")]

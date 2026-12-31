@@ -12,8 +12,8 @@ use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 use windows::Win32::Graphics::{
     Direct3D::{
-        D3D_DRIVER_TYPE_HARDWARE, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D_SRV_DIMENSION_BUFFER,
-        D3D_SRV_DIMENSION_TEXTURE2D,
+        D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
+        D3D_SRV_DIMENSION_BUFFER, D3D_SRV_DIMENSION_TEXTURE2D,
     },
     Direct3D11::{
         D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE,
@@ -803,6 +803,191 @@ impl Drop for Scene {
     }
 }
 
+fn create_d3d11_device_with_warp_fallback() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
+    for driver in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
+        let mut dev = None;
+        let mut ctx = None;
+        // SAFETY: Standard D3D11 device creation with BGRA support.
+        let res = unsafe {
+            D3D11CreateDevice(
+                None,
+                driver,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&raw mut dev),
+                None,
+                Some(&raw mut ctx),
+            )
+        };
+        if res.is_ok()
+            && let (Some(d), Some(c)) = (dev, ctx)
+        {
+            return Ok((d, c));
+        }
+    }
+    Err(GlassError::platform(
+        "D3D11CreateDevice failed for both HARDWARE and WARP drivers",
+    ))
+}
+
+fn create_offscreen_targets(
+    dev: &ID3D11Device,
+    w: u32,
+    h: u32,
+) -> Result<(ID3D11Texture2D, ID3D11RenderTargetView, ID3D11Texture2D)> {
+    let w = w.max(1);
+    let h = h.max(1);
+    let rt_tex = create_tex(dev, w, h, 1, D3D11_BIND_RENDER_TARGET.0 as u32)?;
+    let mut rtv = None;
+    // SAFETY: `rt_tex` is bound with `D3D11_BIND_RENDER_TARGET`.
+    unsafe {
+        dev.CreateRenderTargetView(&rt_tex, None, Some(&raw mut rtv))?;
+    }
+    let rtv = rtv.ok_or_else(|| GlassError::platform("offscreen RTV returned null"))?;
+
+    let stage_desc = D3D11_TEXTURE2D_DESC {
+        Width: w,
+        Height: h,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_STAGING,
+        CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+        ..Default::default()
+    };
+    let mut stage = None;
+    // SAFETY: Valid staging texture creation on `dev`.
+    unsafe {
+        dev.CreateTexture2D(&raw const stage_desc, None, Some(&raw mut stage))?;
+    }
+    let stage = stage.ok_or_else(|| GlassError::platform("offscreen staging tex returned null"))?;
+    Ok((rt_tex, rtv, stage))
+}
+
+/// Pure offscreen D3D11 SM 5.0 Liquid Glass renderer for headless visual audits and CI.
+///
+/// Uses the exact same HLSL optical pipeline, 5-level Jimenez Gaussian blur pyramid,
+/// continuous squircle/capsule SDFs, and Cauchy RGB dispersion as [`Scene`], without
+/// attaching a `DirectComposition` swapchain or calling `IDXGISwapChain1::Present` (which
+/// can stall indefinitely on hidden windows in headless Windows Server / CI sessions).
+pub struct OffscreenRenderer {
+    rt_tex: ID3D11Texture2D,
+    rtv: ID3D11RenderTargetView,
+    stage_tex: ID3D11Texture2D,
+    ctx: ID3D11DeviceContext,
+    pipeline: Pass,
+    size: (u32, u32),
+}
+
+impl OffscreenRenderer {
+    /// Creates an offscreen D3D11 Liquid Glass renderer (`HARDWARE` with automatic `WARP` fallback).
+    ///
+    /// # Errors
+    /// Returns [`GlassError`] if neither hardware nor WARP D3D11 creation or shader compilation succeeds.
+    pub fn new(w: u32, h: u32, shader_cache_dir: Option<&Path>) -> Result<Self> {
+        let w = w.max(1);
+        let h = h.max(1);
+        let (dev, ctx) = create_d3d11_device_with_warp_fallback()?;
+        let (rt_tex, rtv, stage_tex) = create_offscreen_targets(&dev, w, h)?;
+        let owned_cache: Option<PathBuf> = shader_cache_dir
+            .map(Path::to_path_buf)
+            .or_else(shader_cache::default_cache_dir);
+        let pipeline = Pass::new(dev, w, h, owned_cache.as_deref())?;
+        Ok(Self {
+            rt_tex,
+            rtv,
+            stage_tex,
+            ctx,
+            pipeline,
+            size: (w, h),
+        })
+    }
+
+    /// Renders `cv` through the real D3D11 Liquid Glass shaders into the offscreen target.
+    ///
+    /// # Errors
+    /// Returns [`GlassError`] if resizing textures or running the D3D11 pass fails.
+    pub fn render(&mut self, cv: &Canvas) -> Result<()> {
+        let (w_us, h_us) = cv.size();
+        let (w, h) = ((w_us as u32).max(1), (h_us as u32).max(1));
+        let expected = (w as usize).saturating_mul(h as usize);
+        if cv.pixels.len() != expected
+            || cv.content.len() != expected
+            || cv.surfaces.len() != expected
+        {
+            return Err(GlassError::invalid_state(
+                "Canvas planes do not match viewport size for offscreen GPU render",
+            ));
+        }
+        if self.size != (w, h) {
+            let (rt_tex, rtv, stage_tex) = create_offscreen_targets(&self.pipeline.dev, w, h)?;
+            self.pipeline.textures = Textures::new(&self.pipeline.dev, w, h)?;
+            self.rt_tex = rt_tex;
+            self.rtv = rtv;
+            self.stage_tex = stage_tex;
+            self.size = (w, h);
+        }
+        let mut cached_u = cv.uniforms;
+        cached_u.optics[3] = cv.glass_elements.len().min(MAX_GLASS_ELEMENTS) as f32;
+        cached_u.border_col[3] = 0.0;
+        // SAFETY: Valid offscreen D3D11 render target and pipeline textures.
+        unsafe {
+            self.pipeline
+                .paint(&self.ctx, &self.rtv, w, h, cv, &cached_u, None, false)?;
+            self.ctx
+                .CopyResource(&self.pipeline.textures.last_frame, &self.rt_tex);
+            self.ctx.Flush();
+        }
+        Ok(())
+    }
+
+    /// Reads back the latest rendered offscreen frame as tightly packed premultiplied `BGRA8`.
+    ///
+    /// # Errors
+    /// Returns [`GlassError`] if staging texture mapping fails.
+    pub fn readback_last_frame(&self) -> Result<(u32, u32, Vec<u8>)> {
+        let (w, h) = self.size;
+        // SAFETY: Valid staging texture matching `(w, h)` and `rt_tex` format.
+        unsafe {
+            self.ctx.CopyResource(&self.stage_tex, &self.rt_tex);
+            let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+            self.ctx
+                .Map(&self.stage_tex, 0, D3D11_MAP_READ, 0, Some(&raw mut m))?;
+            let row_bytes = (w as usize) * 4;
+            let pitch = m.RowPitch as usize;
+            let mut out = vec![0u8; row_bytes * (h as usize)];
+            if !m.pData.is_null() && pitch >= row_bytes {
+                let src = std::slice::from_raw_parts(m.pData.cast::<u8>(), pitch * (h as usize));
+                for y in 0..h as usize {
+                    if let (Some(srow), Some(drow)) = (
+                        src.get(y * pitch..y * pitch + row_bytes),
+                        out.get_mut(y * row_bytes..(y + 1) * row_bytes),
+                    ) {
+                        drow.copy_from_slice(srow);
+                    }
+                }
+            }
+            self.ctx.Unmap(&self.stage_tex, 0);
+            Ok((w, h, out))
+        }
+    }
+
+    /// Renders `cv` and reads back the premultiplied `BGRA8` framebuffer in one call.
+    ///
+    /// # Errors
+    /// Returns [`GlassError`] if GPU rendering or staging readback fails.
+    pub fn render_and_readback(&mut self, cv: &Canvas) -> Result<(u32, u32, Vec<u8>)> {
+        self.render(cv)?;
+        self.readback_last_frame()
+    }
+}
+
 struct Textures {
     back_pyr: ID3D11Texture2D,
     back_full_srv: Option<ID3D11ShaderResourceView>,
@@ -1540,26 +1725,7 @@ mod tests {
 
     #[test]
     fn d3d11_pass_compiles_and_handles_frame0_to_frame1_tiled_transition() -> Result<()> {
-        let mut dev = None;
-        let mut ctx = None;
-        // SAFETY: Hardware D3D11 device creation in test.
-        let ok = unsafe {
-            D3D11CreateDevice(
-                None,
-                D3D_DRIVER_TYPE_HARDWARE,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                None,
-                D3D11_SDK_VERSION,
-                Some(&raw mut dev),
-                None,
-                Some(&raw mut ctx),
-            )
-        };
-        if ok.is_err() {
-            return Ok(());
-        }
-        let (Some(dev), Some(ctx)) = (dev, ctx) else {
+        let Ok((dev, ctx)) = create_d3d11_device_with_warp_fallback() else {
             return Ok(());
         };
         let (w, h) = (320u32, 200u32);

@@ -34,6 +34,9 @@ jobs:
       - name: Run unit tests (no default features)
         run: cargo test --workspace --no-default-features
 
+      - name: Run unit and offscreen GPU audit tests (all features)
+        run: cargo test --workspace --all-features
+
       - name: Build showcase release binary
         run: cargo build --release --example showcase --features audit
 
