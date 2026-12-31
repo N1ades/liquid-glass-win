@@ -204,7 +204,7 @@ pub fn draw_appearance_studio(
     let mh = (if cfg.show_ui_scale {
         586.0f32
     } else {
-        526.0f32
+        566.0f32
     })
     .min((lh - 24.0).max(480.0));
 
