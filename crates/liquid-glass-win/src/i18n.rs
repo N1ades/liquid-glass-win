@@ -279,7 +279,7 @@ mod tests {
                 "Reset appearance",
             ] {
                 let s = lang.tr(key);
-                assert!(!s.is_empty(), "empty translation for {lang:?} / {key}");
+                assert_ne!(s, "", "empty translation for {lang:?} / {key}");
                 if lang != Lang::En {
                     assert_ne!(s, key, "untranslated key for {lang:?} / {key}");
                 }

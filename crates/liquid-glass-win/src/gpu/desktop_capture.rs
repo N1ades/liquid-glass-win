@@ -690,10 +690,8 @@ impl DesktopCapture {
         let is_opaque_known = is_known_opaque_noredir_class(&cls);
         let translucent = if (ex & WS_EX_LAYERED) != 0 {
             true
-        } else if (ex & WS_EX_NOREDIRECTIONBITMAP) != 0 {
-            !is_opaque_known
         } else {
-            false
+            (ex & WS_EX_NOREDIRECTIONBITMAP) != 0 && !is_opaque_known
         };
         let is_progman = cls == "Progman";
         Some((

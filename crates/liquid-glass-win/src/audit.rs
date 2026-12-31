@@ -168,7 +168,7 @@ mod tests {
                         rep.bgra.len(),
                         (rep.width as usize) * (rep.height as usize) * 4
                     );
-                    assert!(rep.truncated_labels.is_empty());
+                    assert_eq!(rep.truncated_labels, Vec::<String>::new());
                 }
             }
         }

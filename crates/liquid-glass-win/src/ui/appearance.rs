@@ -1215,7 +1215,7 @@ mod tests {
                     inp,
                 );
                 assert!(!res.closed);
-                assert!(!cv.controls.is_empty());
+                assert_ne!(cv.controls.len(), 0);
                 let _ = kit.end_frame(cv, p, 1160.0, 700.0, false);
             }
         }
