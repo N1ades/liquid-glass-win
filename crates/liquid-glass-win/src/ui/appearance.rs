@@ -223,6 +223,7 @@ pub fn draw_appearance_studio(
             state.color_popup_backdrop_pressed = false;
         }
     }
+    let mut dismissed_pop_this_frame = false;
     if let Some((_, pop_r)) = active_pop_pre
         && raw_inp.clicked
         && state.color_popup_backdrop_pressed
@@ -236,12 +237,14 @@ pub fn draw_appearance_studio(
         }
         state.color_popup = None;
         state.color_popup_backdrop_pressed = false;
+        dismissed_pop_this_frame = true;
         kit.focus.clear();
     }
 
     let before_theme = *theme;
     let before_scale = *ui_scale;
     let has_pop = state.color_popup.is_some();
+    let block_modal_body = has_pop || dismissed_pop_this_frame;
     let preset_key = NAMES
         .get(usize::from(theme.index))
         .copied()
@@ -251,6 +254,11 @@ pub fn draw_appearance_studio(
         strings.tr("Appearance"),
         strings.tr(preset_key)
     );
+    let modal_raw_inp = if dismissed_pop_this_frame {
+        raw_inp.masked()
+    } else {
+        raw_inp
+    };
 
     let Some(frame) = begin_modal(
         &mut state.modal,
@@ -263,8 +271,8 @@ pub fn draw_appearance_studio(
         mh,
         lw,
         lh,
-        has_pop,
-        raw_inp,
+        block_modal_body,
+        modal_raw_inp,
     ) else {
         if state.commit_hex(theme) {
             out.theme_changed = true;
@@ -275,7 +283,11 @@ pub fn draw_appearance_studio(
     };
 
     let modal = frame.rect;
-    let inp = frame.input;
+    let inp = if block_modal_body {
+        frame.input.masked()
+    } else {
+        frame.input
+    };
     let (pad, col_w, lx, rx, top_y) = appearance_metrics(modal);
     cv.fill_ink(
         Rect::new(lx + col_w + 14.0, top_y, 1.0, (modal.h - 132.0).max(120.0)),
@@ -1218,6 +1230,117 @@ mod tests {
                 assert_ne!(cv.controls.len(), 0);
                 let _ = kit.end_frame(cv, p, 1160.0, 700.0, false);
             }
+        }
+    }
+
+    #[test]
+    fn dismissing_color_popover_outside_never_clicks_reset_or_done_underneath() {
+        if let Ok(mut cv) = Canvas::new() {
+            let mut kit = UiKit::new();
+            let mut state = AppearanceState::default();
+            let mut theme = Theme {
+                hue_shift: 42,
+                ..Theme::default()
+            };
+            let mut scale = 100u16;
+            let now = Instant::now();
+            let idle = InputState {
+                mx: -50.0,
+                my: -50.0,
+                press_x: -50.0,
+                press_y: -50.0,
+                pressed: false,
+                down: false,
+                clicked: false,
+                right_clicked: false,
+                wheel: 0.0,
+                ctrl: false,
+                shift: false,
+                now,
+            };
+
+            let p = Paint::from_theme(theme, Accessibility::default(), true);
+            cv.begin(1080, 700, 1.0, p.bg);
+            cv.begin_ink_layer(true);
+            let _ = kit.begin_frame(idle, true);
+            let _ = draw_appearance_studio(
+                &mut state,
+                &mut kit,
+                &mut cv,
+                p,
+                &mut theme,
+                &mut scale,
+                AppearanceConfig::default(),
+                &Lang::En,
+                1080.0,
+                700.0,
+                None,
+                idle,
+            );
+            let _ = kit.end_frame(&mut cv, p, 1080.0, 700.0, false);
+            assert!(state.modal.rect.is_some());
+            let modal = state.modal.rect.unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0));
+
+            // Open slot-0 color popover, then press & release directly over the Reset button.
+            state.color_popup = Some(0);
+            let reset_x = modal.x + 60.0;
+            let reset_y = modal.y + modal.h - 33.0;
+            let press = InputState {
+                mx: reset_x,
+                my: reset_y,
+                press_x: reset_x,
+                press_y: reset_y,
+                pressed: true,
+                down: true,
+                ..idle
+            };
+            cv.begin(1080, 700, 1.0, p.bg);
+            cv.begin_ink_layer(true);
+            let _ = kit.begin_frame(press, true);
+            let _ = draw_appearance_studio(
+                &mut state,
+                &mut kit,
+                &mut cv,
+                p,
+                &mut theme,
+                &mut scale,
+                AppearanceConfig::default(),
+                &Lang::En,
+                1080.0,
+                700.0,
+                None,
+                press,
+            );
+            let _ = kit.end_frame(&mut cv, p, 1080.0, 700.0, false);
+
+            let release = InputState {
+                pressed: false,
+                down: false,
+                clicked: true,
+                ..press
+            };
+            cv.begin(1080, 700, 1.0, p.bg);
+            cv.begin_ink_layer(true);
+            let _ = kit.begin_frame(release, true);
+            let res = draw_appearance_studio(
+                &mut state,
+                &mut kit,
+                &mut cv,
+                p,
+                &mut theme,
+                &mut scale,
+                AppearanceConfig::default(),
+                &Lang::En,
+                1080.0,
+                700.0,
+                None,
+                release,
+            );
+            let _ = kit.end_frame(&mut cv, p, 1080.0, 700.0, false);
+
+            assert!(state.color_popup.is_none());
+            assert!(!res.closed);
+            assert_eq!(theme.hue_shift, 42);
         }
     }
 }

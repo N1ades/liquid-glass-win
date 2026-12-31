@@ -48,6 +48,16 @@ Built for zero-bloat desktop utilities, dashboards, studios, and system-tray app
 | --- | --- |
 | ![Reduce Transparency](docs/previews/reduce-transparency.png) | ![Tray Popup](docs/previews/tray-popup.png) |
 
+## Quick Start
+
+```toml
+[dependencies]
+liquid-glass-win = { git = "https://github.com/N1ades/liquid-glass-win.git", tag = "v0.1.1" }
+
+[build-dependencies]
+liquid-glass-win-build = { git = "https://github.com/N1ades/liquid-glass-win.git", tag = "v0.1.1" }
+```
+
 ## Running the Showcase
 
 ```powershell
