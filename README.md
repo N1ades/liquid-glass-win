@@ -52,10 +52,10 @@ Built for zero-bloat desktop utilities, dashboards, studios, and system-tray app
 
 ```toml
 [dependencies]
-liquid-glass-win = { git = "https://github.com/N1ades/liquid-glass-win.git", tag = "v0.1.2" }
+liquid-glass-win = { git = "https://github.com/N1ades/liquid-glass-win.git", tag = "v0.1.3" }
 
 [build-dependencies]
-liquid-glass-win-build = { git = "https://github.com/N1ades/liquid-glass-win.git", tag = "v0.1.2" }
+liquid-glass-win-build = { git = "https://github.com/N1ades/liquid-glass-win.git", tag = "v0.1.3" }
 ```
 
 ## Running the Showcase

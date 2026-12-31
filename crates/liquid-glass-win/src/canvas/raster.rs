@@ -982,9 +982,9 @@ impl Canvas {
             return;
         }
 
-        let dash_len = 4.0 * sc;
-        let period = 7.0 * sc;
-        let mut phase = 0.0f32;
+        let dash_len = (4.0 * f64::from(sc)).max(1.0);
+        let period = (7.0 * f64::from(sc)).max(2.0);
+        let mut phase = 0.0f64;
         for pair in pts.windows(2) {
             let ax = (pair[0].0 + ox) * sc;
             let ay = (pair[0].1 + oy) * sc;
@@ -992,18 +992,18 @@ impl Canvas {
             let by = (pair[1].1 + oy) * sc;
             let dx = bx - ax;
             let dy = by - ay;
-            let seg_len = dx.hypot(dy);
-            if seg_len < 1e-4 {
+            let seg_len = f64::from(dx.hypot(dy));
+            if !seg_len.is_finite() || seg_len < 1e-4 {
                 continue;
             }
             let inv_len = 1.0 / seg_len;
-            let mut pos = 0.0f32;
-            while pos < seg_len {
-                let in_cycle = phase % period;
-                if in_cycle < dash_len {
-                    let take = (dash_len - in_cycle).min(seg_len - pos);
-                    let t0 = pos * inv_len;
-                    let t1 = (pos + take) * inv_len;
+            let mut pos = 0.0f64;
+            while pos + 1e-6 < seg_len {
+                let rem = seg_len - pos;
+                let step = if phase < dash_len - 1e-6 {
+                    let take = (dash_len - phase).min(rem);
+                    let t0 = (pos * inv_len) as f32;
+                    let t1 = ((pos + take) * inv_len) as f32;
                     self.draw_aa_segment(
                         ax + dx * t0,
                         ay + dy * t0,
@@ -1012,12 +1012,22 @@ impl Canvas {
                         hr,
                         rgb,
                     );
-                    pos += take;
-                    phase += take;
+                    take
                 } else {
-                    let skip = (period - in_cycle).min(seg_len - pos);
-                    pos += skip;
-                    phase += skip;
+                    (period - phase).min(rem)
+                };
+                let adv = step.max(1e-4_f64.min(rem));
+                let next_pos = pos + adv;
+                if next_pos <= pos {
+                    break;
+                }
+                pos = next_pos;
+                phase += adv;
+                if phase >= period - 1e-6 {
+                    phase %= period;
+                    if period - phase < 1e-6 {
+                        phase = 0.0;
+                    }
                 }
             }
         }

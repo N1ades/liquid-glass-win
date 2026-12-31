@@ -804,7 +804,13 @@ impl Drop for Scene {
 }
 
 fn create_d3d11_device_with_warp_fallback() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
-    for driver in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
+    let force_warp = std::env::var_os("LIQUID_GLASS_FORCE_WARP").is_some();
+    let drivers: &[windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE] = if force_warp {
+        &[D3D_DRIVER_TYPE_WARP]
+    } else {
+        &[D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP]
+    };
+    for &driver in drivers {
         let mut dev = None;
         let mut ctx = None;
         // SAFETY: Standard D3D11 device creation with BGRA support.

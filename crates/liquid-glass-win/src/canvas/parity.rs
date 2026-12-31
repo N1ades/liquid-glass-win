@@ -241,4 +241,28 @@ mod tests {
         );
         assert!(row.as_chunks::<4>().0.iter().any(|p| p[3] != 0));
     }
+
+    #[test]
+    fn dashed_polyline_terminates_cleanly_across_non_dyadic_scales() -> crate::error::Result<()> {
+        let mut c = Canvas::new()?;
+        let scales = [
+            0.65_f32,
+            0.669_f32,
+            0.73_f32,
+            0.808_333_34_f32,
+            0.85_f32,
+            1000.0_f32 / 1160.0_f32,
+            0.95_f32,
+            1.10_f32,
+            1.333_333_4_f32,
+            1.73_f32,
+            2.37_f32,
+        ];
+        for sc in scales {
+            c.begin(256, 64, sc, 0x08_080a);
+            c.polyline(&[(8.0, 20.0), (1400.0, 20.0)], 1.5, 0x78_b7ff, true);
+        }
+        assert!(c.pixels.iter().any(|&p| (p & 0x00ff_ffff) != 0x08_080a));
+        Ok(())
+    }
 }
