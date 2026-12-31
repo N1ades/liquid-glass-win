@@ -1,0 +1,12 @@
+[package]
+name = "liquid-glass-win-build"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Build-script helper for Windows 11 Liquid Glass apps: multi-DPI .res icons, PerMonitorV2 + SegmentHeap manifests, and delay-load directives"
+
+[lints]
+workspace = true

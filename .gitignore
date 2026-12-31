@@ -1,0 +1,9 @@
+/target
+/dist
+*.res
+*.tmp
+*.png
+*.bmp
+*.bgra
+!docs/*.png
+!docs/previews/*.png

@@ -1,0 +1,61 @@
+[package]
+name = "liquid-glass-win"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Native Windows 11 Apple Liquid Glass UI engine in Rust: D3D11 + DirectComposition + borderless WGC desktop refraction, Cauchy RGB prism dispersion, 64x64 dirty-tile Canvas, WCAG 2.2 theming, 5-language i18n, widgets, Appearance Studio, tray & Acrylic popups"
+
+[lints]
+workspace = true
+
+[features]
+default = ["gpu", "tray", "popup", "mini-widget"]
+gpu = [
+    "dep:windows",
+    "dep:windows-core",
+    "dep:windows-collections",
+]
+tray = []
+popup = []
+mini-widget = []
+audit = ["gpu"]
+serde = ["dep:serde"]
+
+[dependencies]
+ab_glyph = { version = "0.2", default-features = false, features = ["std"] }
+arboard = { version = "3", default-features = false }
+serde = { version = "1", features = ["derive"], optional = true }
+windows-core = { version = "0.62.2", default-features = false, optional = true }
+windows-collections = { version = "=0.3.2", optional = true }
+windows = { version = "0.62.2", default-features = false, optional = true, features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Graphics_Capture",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "Graphics_Effects",
+    "System",
+    "UI_Composition",
+    "UI_Composition_Desktop",
+    "UI_ViewManagement",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Composition",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_System_WinRT_Graphics_Direct2D",
+] }
+
+[[example]]
+name = "showcase"
+path = "../../examples/showcase.rs"
+required-features = ["gpu", "popup"]
